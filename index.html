@@ -397,6 +397,47 @@
 </div>
 
 <script>
+/* =====================================================================
+   WireMinds cloud sync (Firebase Firestore)
+   Fill WM_FIREBASE with the keys from your Firebase project (see FIREBASE_SETUP.md).
+   While apiKey is empty the site keeps working exactly as before, in this browser only.
+   ===================================================================== */
+const WM_FIREBASE = { apiKey:'', authDomain:'', projectId:'', appId:'' };
+const WM_SYNC = { on:false, status:'off' };
+(function(){
+  const KEYS = k => /^wm_users_/.test(k) || k==='wm_admin_data' || k==='wm_student_accounts' || k==='wm_enquiries';
+  const ls = window.localStorage, rawSet = Storage.prototype.setItem, rawDel = Storage.prototype.removeItem;
+  let adapter = window.__WM_ADAPTER || null, applying = false; const timers = {}, lastRemote = {};
+  function firebaseAdapter(){
+    return {
+      async start(onDoc,onState){
+        const V='10.14.1', base='https://cdn.jsdelivr.net/npm/firebase@'+V;
+        const [{initializeApp},{getFirestore,collection,doc,setDoc,onSnapshot}] = await Promise.all([import(base+'/app/+esm'),import(base+'/firestore/+esm')]);
+        const db = getFirestore(initializeApp(WM_FIREBASE)); const col = collection(db,'wm');
+        this._set=(k,v)=>setDoc(doc(db,'wm',k),{v:v,t:Date.now()});
+        onSnapshot(col,s=>{ onState('live'); s.docChanges().forEach(c=>{ if(c.type!=='removed') onDoc(c.doc.id,c.doc.data().v); }); },()=>onState('error'));
+      },
+      set(k,v){ return this._set(k,v); }
+    };
+  }
+  function push(k){ clearTimeout(timers[k]); timers[k]=setTimeout(()=>{ const v=ls.getItem(k); if(v==null||v===lastRemote[k]) return; lastRemote[k]=v; Promise.resolve(adapter.set(k,v)).catch(()=>{ WM_SYNC.status='error'; }); },400); }
+  Storage.prototype.setItem=function(k,v){ rawSet.call(this,k,v); if(this===ls && adapter && !applying && KEYS(k)) push(k); };
+  Storage.prototype.removeItem=function(k){ rawDel.call(this,k); };
+  function onDoc(k,v){ if(!KEYS(k)||typeof v!=='string') return; lastRemote[k]=v; if(ls.getItem(k)===v) return;
+    applying=true; try{ rawSet.call(ls,k,v); }finally{ applying=false; }
+    try{ dispatchEvent(new StorageEvent('storage',{key:k,newValue:v,storageArea:ls})); }catch(_){} }
+  async function init(){
+    if(!adapter){ if(!WM_FIREBASE.apiKey||!WM_FIREBASE.projectId) return; adapter=firebaseAdapter(); }
+    WM_SYNC.on=true; WM_SYNC.status='connecting';
+    try{ await adapter.start(onDoc,s=>{ WM_SYNC.status=s; }); }catch(e){ WM_SYNC.on=false; WM_SYNC.status='error'; console.warn('WireMinds cloud sync unavailable:',e); return; }
+    /* first connection: upload what only exists on this device */
+    setTimeout(()=>{ for(let i=0;i<ls.length;i++){ const k=ls.key(i); if(KEYS(k)&&!(k in lastRemote)) push(k); } },1500);
+  }
+  init();
+})();
+
+</script>
+<script>
 /* ---------- Year, nav, menu ---------- */
 document.getElementById('year').textContent = new Date().getFullYear();
 const nav = document.getElementById('nav');
@@ -926,7 +967,7 @@ function inboxHTML(){
     <div class="mt-4 flex flex-wrap gap-2 text-sm font-semibold"><a class="px-4 py-2 rounded-xl bg-brand-600 text-white hover:bg-brand-700" href="mailto:${encodeURIComponent(x.email)}?subject=${encodeURIComponent('Re: '+x.subject)}">Reply by email</a>
     <button type="button" data-enq="toggle" data-id="${esc(x.id)}" class="px-4 py-2 rounded-xl border border-brand-200 hover:border-brand-500">${x.status==='handled'?'Mark as new':'Mark as handled'}</button>
     <button type="button" data-enq="del" data-id="${esc(x.id)}" class="px-4 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50">Delete</button></div></article>`).join('');
-  return `<div><h2 class="font-bold text-2xl">Website enquiries</h2><p class="text-sm text-slate-500 mt-1">${l.length} total · ${n} new. Messages sent from the contact form on the landing page. Without a form endpoint configured they are stored in this browser only.</p>
+  return `<div><h2 class="font-bold text-2xl">Website enquiries</h2><p class="text-sm text-slate-500 mt-1">${l.length} total · ${n} new. Messages sent from the contact form on the landing page. ${WM_SYNC.on?'Cloud sync is on, so enquiries from visitors appear here on any device.':'Cloud sync is off, so enquiries are stored in this browser only.'}</p>
   <div class="mt-5 space-y-4">${rows||'<p class="p-8 text-center text-slate-500 border border-dashed border-brand-200 rounded-2xl">No enquiries yet.</p>'}</div></div>`;
 }
 adminMain.addEventListener('click',async e=>{ const b=e.target.closest('[data-enq]'); if(!b) return;
@@ -1661,7 +1702,7 @@ const WM_LEGAL = {
     send.disabled=false; send.textContent=label;
     const mail='mailto:'+WM_CONFIG.email+'?subject='+encodeURIComponent(rec.subject)+'&body='+encodeURIComponent(rec.message+'\n\n'+rec.name+(rec.org?' ('+rec.org+')':'')+'\n'+rec.email);
     if(failed){ badBox.innerHTML='We could not send your message right now. Please try again, or <a class="underline font-semibold" href="'+mail+'">send it by email</a>.'; badBox.classList.remove('hidden'); return; }
-    okBox.innerHTML='<b>Thank you, '+esc2(rec.name.split(' ')[0])+'!</b> Your message has been received.'+(remote?'':' <span class="block mt-2 text-sm">To make sure it reaches us, you can also <a class="underline font-semibold" href="'+mail+'">send it by email</a>.</span>');
+    okBox.innerHTML='<b>Thank you, '+esc2(rec.name.split(' ')[0])+'!</b> Your message has been received.'+(remote||WM_SYNC.on?'':' <span class="block mt-2 text-sm">To make sure it reaches us, you can also <a class="underline font-semibold" href="'+mail+'">send it by email</a>.</span>');
     okBox.classList.remove('hidden'); form.reset(); Object.keys(rules).forEach(k=>F[k].setAttribute('aria-invalid','false')); okBox.scrollIntoView({block:'nearest'}); });
 })();
 
