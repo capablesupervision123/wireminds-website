@@ -421,7 +421,7 @@ const WM_SYNC = { on:false, status:'off' };
     };
   }
   function push(k){ clearTimeout(timers[k]); timers[k]=setTimeout(()=>{ const v=ls.getItem(k); if(v==null||v===lastRemote[k]) return; lastRemote[k]=v; Promise.resolve(adapter.set(k,v)).catch(()=>{ WM_SYNC.status='error'; }); },400); }
-  Storage.prototype.setItem=function(k,v){ rawSet.call(this,k,v); if(this===ls && adapter && !applying && KEYS(k)) push(k); };
+  Storage.prototype.setItem=function(k,v){ rawSet.call(this,k,v); if(this===ls && adapter && WM_SYNC.on && !applying && KEYS(k)) push(k); };
   Storage.prototype.removeItem=function(k){ rawDel.call(this,k); };
   function onDoc(k,v){ if(!KEYS(k)||typeof v!=='string') return; lastRemote[k]=v; if(ls.getItem(k)===v) return;
     applying=true; try{ rawSet.call(ls,k,v); }finally{ applying=false; }
@@ -429,7 +429,7 @@ const WM_SYNC = { on:false, status:'off' };
   async function init(){
     if(!adapter){ if(!WM_FIREBASE.apiKey||!WM_FIREBASE.projectId) return; adapter=firebaseAdapter(); }
     WM_SYNC.on=true; WM_SYNC.status='connecting';
-    try{ await adapter.start(onDoc,s=>{ WM_SYNC.status=s; }); }catch(e){ WM_SYNC.on=false; WM_SYNC.status='error'; console.warn('WireMinds cloud sync unavailable:',e); return; }
+    try{ await adapter.start(onDoc,s=>{ WM_SYNC.status=s; }); }catch(e){ WM_SYNC.on=false; adapter=null; WM_SYNC.status='error'; console.warn('WireMinds cloud sync unavailable:',e); return; }
     /* first connection: upload what only exists on this device */
     setTimeout(()=>{ for(let i=0;i<ls.length;i++){ const k=ls.key(i); if(KEYS(k)&&!(k in lastRemote)) push(k); } },1500);
   }
